@@ -6,10 +6,12 @@ const cookieParser = require("cookie-parser");
 app.use(cookieParser());
 
 const userRoutes = require("./routes/userRoutes");
+const meetingRoutes = require("./routes/meetingRoutes");
 const errormw = require("./middleware/errormw");
 
 
-app.use("/users", userRoutes);
+app.use("/users",userRoutes);
+app.use("/meetings",meetingRoutes);
 
 
 app.use(errormw);
