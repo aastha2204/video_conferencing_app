@@ -36,9 +36,18 @@ io.on("connection",(socket)=>{
                 });
             };
 
+            const existingSockets=await io.in(roomId).fetchSockets();   //sending part.details sotaht can be used in signal in toid
+
+            const existingParticipants=existingSockets.map(participantSocket=>({
+                socketId:participantSocket.id,
+                userId:participantSocket.user
+            }));
+
             socket.join(roomId);
             socket.roomId=roomId;
             console.log(`User ${socket.user} joined room ${roomId}`);
+
+            socket.emit("existing-participants",existingParticipants);
 
             socket.emit("room-joined",{
                 message: "Successfully joined the room"
@@ -48,6 +57,9 @@ io.on("connection",(socket)=>{
                 userId:socket.user,
                 message:"A new participant joined"
             });
+
+            // - existing-participants → new user receives existing participants.
+            // - user-joined → existing users receive the new participant's socket ID.
 
         }catch(err){
             socket.emit("error-msg",{
@@ -59,16 +71,53 @@ io.on("connection",(socket)=>{
 
 
     //disconnect happens
-    socket.on("disconnecting",()=>{
-        console.log("User disconnecting: ",socket.user);
+    socket.on("disconnecting",async ()=>{
+        for(const roomId of socket.rooms){
+            if(roomId===socket.id){
+                continue;
+            };
 
-        for(const room of socket.rooms){
-            socket.to(room).emit("user-left",{
-                userId: socket.user,
-                message: "A participant left the meeting"
-            });
+            const roomSockets=io.sockets.adapter.rooms.get(roomId);
+
+            const anotherTabConnected=roomSockets &&
+                [...roomSockets].some(socketId=>{
+                    if(socketId===socket.id){
+                        return false;
+                    };
+
+                    const otherSocket=io.sockets.sockets.get(socketId);
+
+                    return otherSocket && otherSocket.user===socket.user;
+                });
+
+            if(anotherTabConnected){
+                continue;
+            };
+
+            try{
+                await meeting.updateOne(
+                    {
+                        roomId,
+                        participants:socket.user,
+                        status:{$ne:"ended"}
+                    },
+                    {
+                        $pull:{participants:socket.user}
+                    }
+                );
+
+                socket.to(roomId).emit("error-msg",{
+                    userId:socket.user,
+                    message:"A participant disconnected"
+                });
+
+                console.log(`${socket.user} disconnected from ${roomId}`);
+
+            }catch(err){
+                console.log("Disconnect cleanup failed:",err.message);
+            };
         };
-    })
+    });
 
 
     //explicitly leaving the room
@@ -90,6 +139,24 @@ io.on("connection",(socket)=>{
     })
 // - disconnecting → User's entire Socket.IO connection is closing.
 // - leave-room → User exits one meeting but keeps their Socket.IO connection alive.
+
+
+
+    //ending the meeting 
+    socket.on("end-room",async({roomId})=>{
+        io.to(roomId).emit("meeting-ended",{
+            message:"The host has ended the meeting"
+        });
+
+        const roomSockets=io.sockets.adapter.rooms.get(roomId);
+
+        if(roomSockets){
+            for(const socketId of roomSockets){
+                const participantSocket=io.sockets.sockets.get(socketId);
+                participantSocket.leave(roomId);
+            };
+        };
+    });
 
 
 
@@ -190,7 +257,6 @@ io.on("connection",(socket)=>{
         };
         
     });
-
 
 
     socket.on("disconnect", ()=>{
